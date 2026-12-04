@@ -138,15 +138,15 @@ const qtyTxt=(n,g)=>g==null?'':/^jajk/i.test(n)?Math.ceil(g/55)+' szt.':g>=1000?
 const tm=s=>{const[h,m]=String(s||'0:0').split(':').map(Number);return(h||0)*60+(m||0)};
 const fmt=m=>{m=((Math.round(m)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
 const bedAbs=s=>{const m=tm(s);return m<720?m+1440:m};
-function sleepPlan(){
+function sleepPlan(date=today()){
  const P=S.profile,need=(+P.sleepH||8)*60+15,target=bedAbs(fmt(tm(P.wakeT||'07:30')-need)),cur=bedAbs(P.curBed||'01:00');
- const n=Math.max(0,Math.round((new Date(today())-new Date(S.sleepStart||today()))/864e5));
+ const n=Math.max(0,Math.round((new Date(date)-new Date(S.sleepStart||today()))/864e5));
  const bedN=k=>k<0?cur:Math.max(Math.min(target,cur),cur-20*k);
  const bed=bedN(n),wake=bedN(n-1)+need-1440;
  return{bed,wake,need,target,cur,n,daysLeft:Math.ceil(Math.max(0,bed-target)/20)};
 }
 function daySlots(date=today()){
- const P=S.profile,T=targets(P),sp=sleepPlan(),sl=SLOTS[P.meals||5]||SLOTS[5],tot=sl.reduce((a,x)=>a+x[2],0),dow=new Date(date+'T12:00').getDay(),ov=S.mp[date]||{};
+ const P=S.profile,T=targets(P),sp=sleepPlan(date),sl=SLOTS[P.meals||5]||SLOTS[5],tot=sl.reduce((a,x)=>a+x[2],0),dow=new Date(date+'T12:00').getDay(),ov=S.mp[date]||{};
  return sl.map(([name,off,sh,type],i)=>{const kc=T.kcal*sh/tot,at=off>=0?sp.wake+off:sp.bed+off,o=ov[i]??S.mpDef[i];
   if(o&&o.r){const r=S.recipes.find(x=>x.id===o.r);if(r&&r.kcal){const por=Math.max(.5,Math.round(kc/r.kcal*2)/2);return{i,name,at,type,kc,meal:r.name,por,kcal:r.kcal*por,p:r.p*por,c:r.c*por,f:r.f*por,cook:true,ing:r.ing||[]}}}
   const L=TPL[type],t=L[o&&o.t!=null?o.t%L.length:(dow+i)%L.length],k=kc/t[1];
@@ -156,9 +156,16 @@ function daySlots(date=today()){
 /* ---------- stan ---------- */
 const blank=()=>({profile:null,log:{},foods:[],recipes:[],weights:[],plan:null,ptr:0,hist:{},sessions:[],cur:null,mp:{},mpDef:{},sleepStart:null,sleepLog:[],shop:[],fridge:[]});
 let S=blank(),ref=null,tab='dzis',sample=null,canImg=false;
+const NATIVE=!!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.forma);
+let nId=0;const nCb={};window.__formaResolve=(id,v)=>{const f=nCb[id];delete nCb[id];if(f)f(v)};
+const native=(method,args={})=>new Promise(ok=>{if(!NATIVE)return ok(null);const id=++nId;nCb[id]=ok;try{window.webkit.messageHandlers.forma.postMessage({id,method,args})}catch(e){delete nCb[id];ok(null)}});
 try{const t=localStorage.getItem('forma');if(t)S=Object.assign(blank(),JSON.parse(t))}catch(e){}
+if(NATIVE&&window.__FORMA_STATE__&&typeof window.__FORMA_STATE__==='object')S=Object.assign(blank(),window.__FORMA_STATE__);
+let hToday=null;
 let saveT=null,writing=false,pending=false;
-function save(){try{localStorage.setItem('forma',JSON.stringify(S));localStorage.setItem('formaT',Date.now())}catch(e){}clearTimeout(saveT);saveT=setTimeout(push,800)}
+let nT=null;const nSave=()=>native('save',{json:JSON.stringify(S)});
+function save(){try{localStorage.setItem('forma',JSON.stringify(S));localStorage.setItem('formaT',Date.now())}catch(e){}clearTimeout(saveT);saveT=setTimeout(push,800);if(NATIVE){clearTimeout(nT);nT=setTimeout(nSave,300)}}
+document.addEventListener('visibilitychange',()=>{if(NATIVE&&document.visibilityState==='hidden'){clearTimeout(nT);nSave()}});
 async function push(){if(!ref)return;if(writing){pending=true;return}writing=true;try{await ref.set({json:JSON.stringify(S),t:Date.now()})}catch(e){}writing=false;if(pending){pending=false;push()}}
 const val=s=>!s||s.exists===false?null:typeof s.data==='function'?s.data():(s.data!==undefined?s.data:s);
 
@@ -216,6 +223,7 @@ function vDzis(){
  ev.sort((a,b)=>a.at-b.at);
  return `<div class="top"><div><p class="mut" style="margin:0">${new Date().toLocaleDateString('pl-PL',{weekday:'long',day:'numeric',month:'long'})}</p><h1>Cześć${P.name?', '+esc(P.name):''}</h1></div><button class="btn" data-go="profil">Profil</button></div>
  <section class="card ring">${ringSVG(t.kcal,T.kcal)}<div>${bar('Białko',t.p,T.p)}${bar('Węglowodany',t.c,T.c)}${bar('Tłuszcz',t.f,T.f)}<p class="mut" style="margin:0">Cel: ${T.kcal} kcal · ${T.steps.toLocaleString('pl-PL')} kroków</p></div></section>
+ ${NATIVE&&S.health?`<section class="card" id="steps">${stepsHTML()||'<p class="mut" style="margin:0">Pobieram kroki z Apple Zdrowie…</p>'}</section>`:''}
  <section class="card"><h2>Plan dnia</h2><p class="mut" style="margin:0 0 4px">Posiłki są dopasowane do Twoich kalorii (wartości przybliżone). „Zamień” podstawia przepis z Cookidoo.</p>
  <div class="tl">${ev.map(e=>`<div class="t ${e.s?'s':''}">${fmt(e.at)}</div><div class="b ${e.s&&!e.h.startsWith('<b>')?'s':''}">${e.h}</div>`).join('')}</div></section>
  <section class="card"><div class="row"><div class="grow"><p class="mut" style="margin:0">Następny trening</p><h2 style="margin:0">${esc(pl.name)}</h2><p class="mut" style="margin:0">${pl.ex.length} ćwiczeń · ${P.place==='dom'?'w domu':'na siłowni'}</p></div><button class="btn p" data-go="trening">Zaczynamy</button></div></section>
@@ -234,7 +242,7 @@ function vSen(){
  <p class="mut" style="margin:10px 0 6px">Jakość snu</p><div class="chips" id="sq">${[1,2,3,4,5].map(q=>`<button type="button" class="chip" data-q="${q}" aria-pressed="${q===3}">${q}</button>`).join('')}</div>
  <button class="btn p" style="margin-top:12px;width:100%" data-act="slog">Zapisz noc</button></section>
  <section class="card"><h3>Ostatnie 7 nocy</h3>${W.length?`<p class="big">${hm(avg)}</p><p class="mut">średnio · cel ${hm(sp.need-15)}</p>${W.slice().reverse().map(x=>`<div class="item"><span>${esc(x.d.slice(8))}.${esc(x.d.slice(5,7))} · ${esc(x.bed)} → ${esc(x.wake)}</span><span class="num mut">${hm(dur(x))} · ${'★'.repeat(x.q||0)}</span></div>`).join('')}`:'<p class="mut">Zapisuj każdą noc, żeby widzieć postęp.</p>'}
- <button class="btn" data-act="sreset" style="margin-top:8px">Nie wyszło? Zacznij od mojej obecnej godziny</button></section>
+ ${NATIVE?'<button class="btn" data-act="hsleep" style="margin-top:8px">Pobierz sen z Apple Zdrowie</button> ':''}<button class="btn" data-act="sreset" style="margin-top:8px">Nie wyszło? Zacznij od mojej obecnej godziny</button></section>
  <section class="card"><h3>Co realnie pomaga</h3><p style="margin:0">Pobudka o tej samej godzinie codziennie, nawet po złej nocy.<br>Światło dzienne w ciągu godziny od wstania.<br>Kofeina najpóźniej 8 godzin przed snem.<br>Ostatni większy posiłek 2–3 godziny przed snem.<br>Sypialnia ciemna i chłodna, ok. 18–19°C.<br>Nie możesz zasnąć przez ~20 min? Wstań, poczytaj przy słabym świetle, wróć gdy senny.<br>Drzemka maks. 20 min i przed 15:00.<br>Granie i telefon kończ godzinę przed łóżkiem.</p></section>`;
 }
 
@@ -264,7 +272,7 @@ function vPostep(){
  const W=[...S.weights].sort((a,b)=>a.d<b.d?-1:1),last7=W.slice(-7),avg=last7.length?last7.reduce((a,x)=>a+x.kg,0)/last7.length:0,prev=W.slice(-14,-7),pavg=prev.length?prev.reduce((a,x)=>a+x.kg,0)/prev.length:0;
  const days=Object.keys(S.log).sort().slice(-7),T=targets(S.profile);
  return `<h1>Postęp</h1><section class="card"><p class="mut" style="margin:0">Średnia waga z ostatnich 7 wpisów</p><div class="big">${avg?r1(avg).toLocaleString('pl-PL')+' kg':'–'}</div><p class="mut">${pavg?((avg-pavg)<=0?'▼ ':'▲ ')+Math.abs(r1(avg-pavg)).toLocaleString('pl-PL')+' kg vs poprzednie 7':'Waż się rano, po toalecie. Liczy się średnia, nie pojedynczy dzień.'}</p>
- <div class="fig" id="wfig"><svg></svg></div><button class="btn" data-act="weigh">Zapisz wagę</button></section>
+ <div class="fig" id="wfig"><svg></svg></div><div class="row"><button class="btn" data-act="weigh">Zapisz wagę</button>${NATIVE?'<button class="btn" data-act="hweight">Pobierz wagę ze Zdrowia</button>':''}</div></section>
  <section class="card"><h3>Kalorie – ostatnie dni</h3>${days.length?days.map(d=>{const k=sum(S.log[d]).kcal;return `<div class="row"><span style="width:56px" class="mut">${d.slice(8)}.${d.slice(5,7)}</span><div class="bar grow"><i style="width:${Math.min(100,k/T.kcal*100)}%;background:${k>T.kcal*1.05?'#d0302a':'var(--acc2)'}"></i></div><span class="num" style="width:70px">${r0(k)}</span></div>`}).join(''):'<p class="mut">Brak wpisów.</p>'}</section>
  <section class="card"><h3>Treningi</h3><p class="big">${S.sessions.length}</p><p class="mut">${S.sessions.slice(-5).reverse().map(s=>esc(s.d+' · '+s.day)).join('<br>')||'Jeszcze żadnego. Pierwszy jest najważniejszy.'}</p></section>`;
 }
@@ -296,7 +304,8 @@ function vProfil(onb){
  <div><p class="mut" style="margin:0 0 6px">${P.place==='dom'?'Co masz w domu? (nic nie zaznaczaj, jeśli nic)':'Co jest na Twojej siłowni?'}</p><div class="chips" data-multi="eq">${eqList.map(([k,l])=>`<button type="button" class="chip" data-v="${k}" aria-pressed="${(P.eq||[]).includes(k)}">${l}</button>`).join('')}</div>
  ${P.place!=='dom'?'<button type="button" class="btn" style="margin-top:8px" data-act="alleq">Zaznacz typową siłownię</button>':''}</div>
  <button class="btn p">${onb?'Utwórz mój plan':'Zapisz i przelicz'}</button></form>
- ${!onb?`<p class="mut">Dane zapisują się na Twoim koncie Claude i widzisz je tylko Ty.</p><button class="btn" data-act="reset">Wyczyść wszystkie dane</button><p class="mut">Forma v1.3</p>`:''}`;
+ ${!onb&&NATIVE?`<section class="card"><h3>iPhone</h3><div class="row"><button class="btn grow" data-act="hauth">${S.health?'✓ Połączono z Apple Zdrowie':'Połącz z Apple Zdrowie'}</button><button class="btn grow ${S.notif?'done':''}" data-act="notif">${S.notif?'✓ Przypomnienia włączone':'Włącz przypomnienia'}</button></div><p class="mut" style="margin:6px 0 0">Przypomnienia o posiłkach, kawie i śnie ustawiają się na dziś i jutro przy każdym otwarciu aplikacji.</p></section>`:''}
+ ${!onb?`<p class="mut">${NATIVE?'Dane zapisują się w telefonie, w aplikacji Forma.':'Dane zapisują się na tym urządzeniu.'}</p><button class="btn" data-act="reset">Wyczyść wszystkie dane</button><p class="mut">Forma v1.4</p>`:''}`;
 }
 
 /* ---------- render ---------- */
@@ -367,6 +376,19 @@ async function scanPhoto(file){
  catch(e){$('#dlgBody').innerHTML=`<h2>Nie udało się</h2><p class="mut">${e&&e.code==='rate_limited'?'Za dużo zapytań, spróbuj za chwilę.':'Spróbuj ponownie albo dodaj produkt ręcznie.'}</p><button class="btn" data-act="close">OK</button>`}
 }
 
+/* ---------- iPhone: Zdrowie i powiadomienia ---------- */
+function schedNotif(){
+ if(!NATIVE||!S.notif||!S.profile)return;const items=[];
+ [today(),addDate(today(),1)].forEach(d=>{const base=new Date(d+'T00:00').getTime(),sp=sleepPlan(d),at=m=>base+m*60000;
+  daySlots(d).forEach(m=>items.push({ts:at(m.at),title:m.name+' – '+fmt(m.at),body:m.meal+(m.cook?' ('+String(m.por).replace('.',',')+' porcji)':'')+' · ok. '+r0(m.kcal)+' kcal'}));
+  if(sp.bed-480>sp.wake+60)items.push({ts:at(sp.bed-480),title:'Ostatnia kawa na dziś',body:'Kofeina po tej godzinie utrudni zasypianie o '+fmt(sp.bed)+'.'});
+  items.push({ts:at(sp.bed-60),title:'Za godzinę do łóżka',body:'Odłóż ekrany, przygaś światło, przygotuj jutro.'});
+  items.push({ts:at(sp.bed),title:'Czas spać',body:'Pobudka o '+fmt(sp.bed+sp.need)+'. Trzymaj plan, nawet jeśli nie czujesz senności.'})});
+ native('notify',{items:items.filter(x=>x.ts>Date.now()).sort((a,b)=>a.ts-b.ts)});
+}
+async function loadHealth(){if(!NATIVE||!S.health)return;const v=await native('healthToday');if(v){hToday=v;const el=$('#steps');if(el)el.innerHTML=stepsHTML()}}
+function stepsHTML(){if(!hToday)return '';const T=targets(S.profile),st=r0(hToday.steps);return `<div class="row"><span class="grow">Kroki dziś (Apple Zdrowie)</span><span class="num mut">${st.toLocaleString('pl-PL')} / ${T.steps.toLocaleString('pl-PL')}</span></div><div class="bar"><i style="width:${Math.min(100,st/T.steps*100)}%;background:var(--acc)"></i></div>${hToday.kcal?`<p class="mut" style="margin:0">Spalone w ruchu: ${r0(hToday.kcal)} kcal</p>`:''}`}
+
 /* ---------- kuchnia: zakupy i lodówka ---------- */
 const norm=t=>String(t).toLowerCase().trim();
 const inFridge=n=>S.fridge.find(f=>norm(f.name)===norm(n)||norm(f.name).includes(norm(n))||norm(n).includes(norm(f.name)));
@@ -394,7 +416,7 @@ function vKuchnia(){
  <div class="row" style="margin-top:8px"><span class="mut">Z planu na:</span>${[1,3,7].map(d=>`<button class="btn" data-act="gen" data-d="${d}">${d===1?'1 dzień':d+' dni'}</button>`).join('')}</div>
  ${S.shop.length?groups(S.shop,x=>`<div class="item"><label class="row grow" style="gap:10px;cursor:pointer;flex-wrap:nowrap"><input type="checkbox" data-act="tick" data-id="${x.id}" ${x.done?'checked':''} style="width:22px;min-height:22px"><span style="${x.done?'text-decoration:line-through;color:var(--mut)':''}">${esc(x.name)}</span></label><span class="num mut">${qtyTxt(x.name,x.g)} <button class="x" data-act="sdel" data-id="${x.id}" aria-label="Usuń">×</button></span></div>`):'<p class="mut">Pusto. Wygeneruj listę z planu albo dodaj coś ręcznie.</p>'}
  <div class="row" style="margin-top:10px"><button class="btn" data-act="sadd">+ Dodaj</button><button class="btn" data-act="scopy">Kopiuj listę</button>${done?`<button class="btn p" data-act="bought">Kupione → do lodówki (${done})</button>`:''}</div></section>
- <section class="card"><div class="row"><h2 class="grow" style="margin:0">Lodówka i szafka</h2><button class="btn" data-act="fadd">+ Dodaj</button>${location.protocol.startsWith('http')&&!window.claude?'<button class="btn" data-act="bcfridge">Skanuj kod</button>':''}</div>
+ <section class="card"><div class="row"><h2 class="grow" style="margin:0">Lodówka i szafka</h2><button class="btn" data-act="fadd">+ Dodaj</button>${(NATIVE||location.protocol.startsWith('http'))&&!window.claude?'<button class="btn" data-act="bcfridge">Skanuj kod</button>':''}</div>
  ${S.fridge.length?groups(S.fridge,x=>`<div class="item"><span>${esc(x.name)}</span><span class="num"><button class="x" data-act="fq" data-id="${x.id}" data-d="-1" aria-label="Mniej">−</button><span class="mut">${x.g!=null?qtyTxt(x.name,x.g):'jest'}</span><button class="x" data-act="fq" data-id="${x.id}" data-d="1" aria-label="Więcej">+</button><button class="x" data-act="fdel" data-id="${x.id}" aria-label="Usuń">×</button></span></div>`):'<p class="mut">Pusto. Odhacz kupione rzeczy na liście albo dodaj ręcznie. Gdy klikniesz „Zjedzone” przy posiłku z planu, składniki same znikną z lodówki.</p>'}</section>
  <section class="card"><h2>Co ugotujesz z tego, co masz</h2>${cc.length?cc.map(x=>`<div class="item"><span>${esc(x.name)}</span><span class="mut">${x.info?esc(x.info):x.miss.length?'brakuje: '+esc(x.miss[0]):'wszystko jest'}</span></div>`).join(''):'<p class="mut">Za mało produktów w lodówce, żeby coś zaproponować.</p>'}</section>
  <p class="mut">Skanowanie paragonów i budżet: następny etap.</p>`;
@@ -420,7 +442,7 @@ function barcodeDlg(dest){
    else customDlg({name,kcal:r0(nu['energy-kcal_100g']),p:r1(nu.proteins_100g),c:r1(nu.carbohydrates_100g),f:r1(nu.fat_100g),g:100})}
   catch(e){$('#bst').textContent='Brak połączenia z bazą produktów.'}};
  $('#bcs').onclick=()=>look($('#bcn').value);
- $('#bcp').onclick=()=>{window._bc=async file=>{$('#bst').textContent='Czytam kod…';try{const Z=await loadZX(),url=URL.createObjectURL(file),res=await new Z.BrowserMultiFormatReader().decodeFromImageUrl(url);URL.revokeObjectURL(url);$('#bcn').value=res.getText();look(res.getText())}catch(e){$('#bst').textContent='Nie widać kodu. Zrób zdjęcie bliżej albo wpisz cyfry.'}};$('#photo').click()};
+ $('#bcp').onclick=()=>{if(NATIVE){$('#bst').textContent='Otwieram aparat…';native('scanBarcode').then(c=>{if(c){$('#bcn').value=c;look(c)}else $('#bst').textContent='Nie zeskanowano. Wpisz cyfry ręcznie.'});return}window._bc=async file=>{$('#bst').textContent='Czytam kod…';try{const Z=await loadZX(),url=URL.createObjectURL(file),res=await new Z.BrowserMultiFormatReader().decodeFromImageUrl(url);URL.revokeObjectURL(url);$('#bcn').value=res.getText();look(res.getText())}catch(e){$('#bst').textContent='Nie widać kodu. Zrób zdjęcie bliżej albo wpisz cyfry.'}};$('#photo').click()};
 }
 
 function swapDlg(i){
@@ -466,13 +488,17 @@ document.addEventListener('click',e=>{
  else if(act==='delr'){S.recipes=S.recipes.filter(r=>r.id!==a.dataset.id);save();render()}
  else if(act==='delf'){S.foods=S.foods.filter(r=>r.id!==a.dataset.id);save();render()}
  else if(act==='weigh'){const last=S.weights.length?S.weights[S.weights.length-1].kg:S.profile.kg;openDlg(`<h2>Dzisiejsza waga</h2><input id="wk" type="number" inputmode="decimal" step="0.1" value="${last}"><div class="row"><button class="btn p grow" id="ok">Zapisz</button><button class="btn" data-act="close">Anuluj</button></div>`);
-  $('#ok').onclick=()=>{const v=+String($('#wk').value).replace(',','.');if(!v)return;S.weights=S.weights.filter(x=>x.d!==today());S.weights.push({d:today(),kg:v});save();closeDlg();render();toast('Zapisano wagę')}}
+  $('#ok').onclick=()=>{const v=+String($('#wk').value).replace(',','.');if(!v)return;S.weights=S.weights.filter(x=>x.d!==today());S.weights.push({d:today(),kg:v});if(NATIVE&&S.health)native('saveWeight',{kg:v});save();closeDlg();render();toast('Zapisano wagę')}}
  else if(act==='setok'){const k=a.dataset.k;S.cur.sets[k]=S.cur.sets[k]||{};S.cur.sets[k].ok=!S.cur.sets[k].ok;a.classList.toggle('done');save();if(S.cur.sets[k].ok)startRest(a.dataset.rest)}
  else if(act==='skip'){clearInterval(restT);$('#timer').innerHTML=''}
  else if(act==='finish')finish();
  else if(act==='eat'){const i=+a.dataset.i,L=dayLog(),ex=L.find(x=>x.slot===i);if(ex){S.log[today()]=L.filter(x=>x!==ex)}else{const m=daySlots()[i];L.push({id:uid(),name:m.meal+(m.cook&&m.por!==1?' ×'+m.por:''),meal:MEALCAT[m.name]||'Przekąski',slot:i,kcal:m.kcal,p:m.p,c:m.c,f:m.f});if(!m.cook)useFridge(m.ing)}save();render()}
  else if(act==='swap')swapDlg(+a.dataset.i);
  else if(act==='gen')genShop(+a.dataset.d);
+ else if(act==='hauth'){native('healthAuth').then(ok=>{S.health=!!ok;save();render();toast(ok?'Połączono z Apple Zdrowie':'Nie udało się połączyć ze Zdrowiem');loadHealth()})}
+ else if(act==='notif'){S.notif=!S.notif;save();if(S.notif)schedNotif();else native('notify',{items:[]});render();toast(S.notif?'Przypomnienia włączone':'Przypomnienia wyłączone')}
+ else if(act==='hsleep'){native('healthSleep',{days:14}).then(n=>{if(!n||!n.length){toast('Brak danych o śnie w Zdrowiu');return}n.forEach(x=>{const o=S.sleepLog.find(y=>y.d===x.d);if(o){o.bed=x.bed;o.wake=x.wake}else S.sleepLog.push({d:x.d,bed:x.bed,wake:x.wake,q:0})});S.sleepLog.sort((a,b)=>a.d<b.d?-1:1);save();render();toast('Pobrano '+n.length+' nocy')})}
+ else if(act==='hweight'){native('healthWeights',{days:90}).then(w=>{if(!w||!w.length){toast('Brak wagi w Zdrowiu');return}w.forEach(x=>{S.weights=S.weights.filter(y=>y.d!==x.d);S.weights.push({d:x.d,kg:x.kg})});save();render();toast('Pobrano '+w.length+' pomiarów')})}
  else if(act==='tick'){const x=S.shop.find(y=>y.id===a.dataset.id);if(x){x.done=a.checked;save();render()}}
  else if(act==='sdel'){S.shop=S.shop.filter(x=>x.id!==a.dataset.id);save();render()}
  else if(act==='sadd'){openDlg(`<h2>Dodaj do listy</h2><label class="f">Produkt<input id="sn"></label><label class="f">Kategoria<select id="scat">${Object.entries(CATS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label><div class="row"><button class="btn p grow" id="ok">Dodaj</button><button class="btn" data-act="close">Anuluj</button></div>`);$('#ok').onclick=()=>{const n=$('#sn').value.trim();if(!n)return;S.shop.push({id:uid(),name:n,g:null,cat:$('#scat').value,done:false,src:'man'});save();closeDlg();render()}}
@@ -482,7 +508,7 @@ document.addEventListener('click',e=>{
  else if(act==='bcfridge')barcodeDlg('fridge');
  else if(act==='fdel'){S.fridge=S.fridge.filter(x=>x.id!==a.dataset.id);save();render()}
  else if(act==='fq'){const f=S.fridge.find(x=>x.id===a.dataset.id);if(f){const step=/^jajk/i.test(f.name)?55:f.g!=null&&f.g>=500?100:50;f.g=Math.max(0,(f.g||0)+step*(+a.dataset.d));if(f.g<=0)S.fridge=S.fridge.filter(x=>x!==f);save();render()}}
- else if(act==='setslot'){const i=+a.dataset.i,v=a.dataset.r?{r:a.dataset.r}:{t:+a.dataset.t};if($('#always')&&$('#always').checked){S.mpDef[i]=v;if(S.mp[today()])delete S.mp[today()][i]}else{(S.mp[today()]=S.mp[today()]||{})[i]=v}save();closeDlg();render();toast('Posiłek zamieniony')}
+ else if(act==='setslot'){const i=+a.dataset.i,v=a.dataset.r?{r:a.dataset.r}:{t:+a.dataset.t};if($('#always')&&$('#always').checked){S.mpDef[i]=v;if(S.mp[today()])delete S.mp[today()][i]}else{(S.mp[today()]=S.mp[today()]||{})[i]=v}save();schedNotif();closeDlg();render();toast('Posiłek zamieniony')}
  else if(act==='slog'){const b=$('#sb').value,w=$('#sw').value;if(!b||!w)return;const q=+(document.querySelector('#sq [aria-pressed=true]')||{dataset:{q:3}}).dataset.q;S.sleepLog=S.sleepLog.filter(x=>x.d!==today());S.sleepLog.push({d:today(),bed:b,wake:w,q});save();render();toast('Noc zapisana')}
  else if(act==='sreset'){const last=S.sleepLog[S.sleepLog.length-1];if(last)S.profile.curBed=last.bed;S.sleepStart=today();save();render();toast('Plan snu startuje od dziś')}
  else if(act==='alleq'){draft.eq=GYM_EQ.map(x=>x[0]);const f=$('#pf');['name','age','cm','kg','wakeT','curBed'].forEach(n=>draft[n]=f.elements[n].value);render()}
@@ -495,10 +521,11 @@ document.addEventListener('submit',e=>{if(e.target.id!=='pf')return;e.preventDef
  if(!old||old.wakeT!==P.wakeT||old.curBed!==P.curBed||old.sleepH!==P.sleepH)S.sleepStart=today();
  S.profile=P;if(changedPlan){S.plan=buildPlan(P);S.ptr=0;S.cur=null}
  if(!S.weights.length||!old)S.weights=S.weights.filter(x=>x.d!==today()).concat([{d:today(),kg:P.kg}]);
- draft=null;save();tab=old?'trening':'dzis';render();window.scrollTo(0,0);toast(old?'Plan zaktualizowany':'Plan gotowy!')});
+ draft=null;save();schedNotif();tab=old?'trening':'dzis';render();window.scrollTo(0,0);toast(old?'Plan zaktualizowany':'Plan gotowy!')});
 $('#photo').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(window._bc){const cb=window._bc;window._bc=null;cb(f)}else scanPhoto(f)});
 
 render();
+if(NATIVE){schedNotif();loadHealth()}
 
 /* ---------- konto Claude: zapis i AI ---------- */
 (async()=>{
