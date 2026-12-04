@@ -1,6 +1,6 @@
 #!/bin/bash
 # Buduje Forma.ipa do wgrania przez SideStore. Uruchom na Macu: bash make_ipa.sh
-set -e
+set -eo pipefail
 cd "$(dirname "$0")"
 
 # Najnowsza wersja strony z folderu forma/ (jeśli projekt leży w repo wik60.github.io)
@@ -8,7 +8,7 @@ if [ -f ../forma/index.html ]; then cp ../forma/index.html Forma/index.html; fi
 
 rm -rf build Payload Forma.ipa
 xcodebuild -project Forma.xcodeproj -target Forma -configuration Release -sdk iphoneos \
-  SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build | tail -n 3
+  SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO build
 
 APP="build/Release-iphoneos/Forma.app"
 # Podpis "ad-hoc" z uprawnieniami, żeby SideStore widział HealthKit przy ponownym podpisaniu
